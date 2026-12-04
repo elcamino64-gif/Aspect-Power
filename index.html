@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<!-- build: inapp-date-picker -->
+<!-- build: crew-reliable-save-newjob -->
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
@@ -676,6 +676,9 @@ body.viewer .viewer-hide{display:none !important}
       <label class="fl">Scheduled</label>
       <button type="button" id="nj-sched-btn" class="form-datebtn empty" onclick="njPickDate()">Pick a date</button>
       <input type="hidden" id="nj-sched"/>
+
+      <label class="fl">Assigned Crew</label>
+      <div id="nj-assigned"></div>
 
       <label class="fl">Park / Property</label>
       <div class="prop-row">
@@ -2752,6 +2755,14 @@ let syncedBoardJobIds = new Set();
 try { syncedBoardJobIds = new Set((JSON.parse(localStorage.getItem('syncedBoardJobIds') || '[]')).map(String)); } catch(e){}
 function saveSyncedBoardJobIds(){ try { localStorage.setItem('syncedBoardJobIds', JSON.stringify([...syncedBoardJobIds])); } catch(e){} }
 function markBoardJobSynced(id){ if (id==null) return; syncedBoardJobIds.add(String(id)); saveSyncedBoardJobIds(); }
+// Ids of jobs with a local change that hasn't been confirmed saved to the cloud.
+// A reload must NOT overwrite these with the (older) cloud copy — that was
+// reverting edits (e.g. assigned crew) when a save hadn't landed yet.
+let dirtyBoardJobIds = new Set();
+try { dirtyBoardJobIds = new Set((JSON.parse(localStorage.getItem('dirtyBoardJobIds') || '[]')).map(String)); } catch(e){}
+function saveDirtyBoardJobIds(){ try { localStorage.setItem('dirtyBoardJobIds', JSON.stringify([...dirtyBoardJobIds])); } catch(e){} }
+function markBoardJobDirty(id){ if (id==null) return; dirtyBoardJobIds.add(String(id)); saveDirtyBoardJobIds(); }
+function clearBoardJobDirty(id){ if (id!=null && dirtyBoardJobIds.delete(String(id))) saveDirtyBoardJobIds(); }
 
 // ── "NEW / status changed" markers (per DEVICE) ─────────────────────────────
 // There is no login, so each phone tracks its own "seen" state. Every device
@@ -3083,12 +3094,19 @@ async function loadBoardJobsFromCloud(){
         const cloud = rows.map(rowToJob);
         const cloudIds = new Set(cloud.map(j => String(j.id)));
         cloud.forEach(j => markBoardJobSynced(j.id));
+        const localById = {}; boardJobs.forEach(j => { localById[j.id] = j; });
+        // For a job with an unsaved local change (dirty), keep the LOCAL copy and
+        // re-upload it — don't let the older cloud copy overwrite the edit.
+        const base = cloud.map(j => {
+          if (dirtyBoardJobIds.has(String(j.id)) && localById[j.id]) { saveBoardJobToCloud(localById[j.id]); return localById[j.id]; }
+          return j;
+        });
         // Keep local jobs the cloud doesn't have ONLY if they were never synced
         // (a synced-but-absent job was deleted elsewhere, so let it go). This
         // protects a job that hasn't reached the cloud from being wiped, and
         // re-uploads it so it syncs everywhere.
         const localOnly = boardJobs.filter(j => !cloudIds.has(String(j.id)) && !syncedBoardJobIds.has(String(j.id)));
-        boardJobs = cloud.concat(localOnly);
+        boardJobs = base.concat(localOnly);
         boardJobs.forEach(j => { if (prevAtt[j.id]) { j.attachments = prevAtt[j.id]; j.attLoaded = true; } });
         saveBoardJobsLocal();
         localOnly.forEach(j => saveBoardJobToCloud(j)); // push the never-synced ones up
@@ -3138,24 +3156,30 @@ async function saveBoardJobToCloud(job){
       'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify(payload)
   });
-  try {
-    // Try the full row, then progressively drop columns an older table may lack
-    // (scheduled_dates, then scheduled_date, then attachments) until one saves.
-    const full = jobToRow(job);
-    const a2 = { ...full }; delete a2.scheduled_dates;
-    const a3 = { ...a2 }; delete a3.scheduled_date;
-    const a4 = { ...a3 }; delete a4.attachments;
-    let res;
-    for (const payload of [full, a2, a3, a4]) { res = await post(payload); if (res.ok) break; }
-    if (res.ok) markBoardJobSynced(job.id);
-    else console.warn('saveBoardJobToCloud failed (saved locally):', res.status, await res.text());
-  } catch(e) { console.error('saveBoardJobToCloud network error (saved locally):', e); }
+  // Try the full row, then progressively drop columns an older table may lack
+  // (scheduled_dates, then scheduled_date, then attachments) until one saves.
+  const full = jobToRow(job);
+  const a2 = { ...full }; delete a2.scheduled_dates;
+  const a3 = { ...a2 }; delete a3.scheduled_date;
+  const a4 = { ...a3 }; delete a4.attachments;
+  const variants = [full, a2, a3, a4];
+  // Retry on failure (weak signal) so an edit doesn't silently fail to save.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 800 * attempt));
+    try {
+      let res;
+      for (const payload of variants) { res = await post(payload); if (res.ok) break; }
+      if (res && res.ok) { markBoardJobSynced(job.id); clearBoardJobDirty(job.id); return true; }
+    } catch(e) { /* network error — retry */ }
+  }
+  console.warn('saveBoardJobToCloud failed after retries (kept on this device):', job.id);
+  return false;
 }
 async function deleteBoardJobFromCloud(id){
   try { await sbFetch('board_jobs?id=eq.' + id, { method: 'DELETE', prefer: 'return=minimal' }); }
   catch(e) { console.error('deleteBoardJobFromCloud error:', e); }
 }
-function persistBoardJob(job){ saveBoardJobsLocal(); saveBoardJobToCloud(job); }
+function persistBoardJob(job){ markBoardJobDirty(job.id); saveBoardJobsLocal(); saveBoardJobToCloud(job); }
 
 // ── Calendar events (birthdays, days off, reminders — separate from jobs) ──
 let calEvents = [];
@@ -4272,16 +4296,20 @@ function renderBoardJob(id) {
 }
 
 // Toggle a crew member on/off a job (auto-saves).
-function toggleJobAssignee(id, name) {
+async function toggleJobAssignee(id, name) {
   if (isViewer()) return;
   const o = boardJobs.find(x => x.id === id);
   if (!o || !CREW.includes(name)) return;
   const cur = jobAssigned(o);
   o.assigned = cur.includes(name) ? cur.filter(n => n !== name) : [...cur, name];
-  persistBoardJob(o);
+  markBoardJobDirty(id);
+  saveBoardJobsLocal();
   refreshBoardViews();
   renderBoardJob(id);
   if (assignPromptJobId === id) renderAssignPrompt(); // keep the reminder in sync
+  // Confirm the save so crew changes don't silently fail (the common complaint).
+  const ok = await saveBoardJobToCloud(o);
+  toast(ok ? '✓ Crew saved' : '⚠︎ Saved on this device — will sync when back online');
 }
 
 // Reminder to assign crew when a job moves into Scheduled. Not required — the
@@ -4567,7 +4595,18 @@ function removeBoardJob(id) {
 
 // ── New Job bottom sheet ──────────────────────────────────
 let njType = 'project';
-// Crew is assigned when scheduling a job (in the job view), not at creation.
+let njAssigned = [];
+function njRenderAssigned(){
+  const el = document.getElementById('nj-assigned');
+  if (!el) return;
+  el.innerHTML = `<div class="crew-pick">${CREW.map(name =>
+    `<button type="button" class="crew-chip${njAssigned.includes(name)?' on':''}" style="--cc:${crewColor(name)}" onclick="njToggleAssignee('${name}')">${escHtml(name)}</button>`
+  ).join('')}</div>`;
+}
+function njToggleAssignee(name){
+  njAssigned = njAssigned.includes(name) ? njAssigned.filter(n => n !== name) : [...njAssigned, name];
+  njRenderAssigned();
+}
 function njSetType(t) {
   njType = t || 'project';
   const njStage = document.getElementById('nj-stage');
@@ -4582,6 +4621,8 @@ function openNewJob() {
   const njStage = document.getElementById('nj-stage'); if (njStage) njStage.value = 'Inquiries';
   njPropChange(); // resets the contact dropdown + address hint for the (empty) property
   const njSb = document.getElementById('nj-sched-btn'); if (njSb) { njSb.textContent = 'Pick a date'; njSb.classList.add('empty'); }
+  njAssigned = [];
+  njRenderAssigned();
   njAttachments = [];
   njRenderAttachments();
   document.getElementById('nj-overlay').classList.add('show');
@@ -4839,7 +4880,7 @@ function saveNewJob() {
   // A new job created with a scheduled date starts in the Scheduled stage.
   const stage = njSchedVal ? 'Scheduled' : (document.getElementById('nj-stage').value || 'Inquiries');
   const job = {
-    id: Date.now(), date: dateStr, by, park, assigned: [],
+    id: Date.now(), date: dateStr, by, park, assigned: njAssigned.slice(),
     spaceLocation: document.getElementById('nj-space').value,
     description: document.getElementById('nj-desc').value,
     status: stage, type: njType, checklist: [], attachments: njAttachments.slice(), attLoaded: true,
@@ -4860,6 +4901,7 @@ function saveNewJob() {
     upsertPropertyContact(park, { name: job.contact, title: job.contactTitle, phone: job.contactPhone, email: job.contactEmail });
   }
   njAttachments = [];
+  njAssigned = [];
   expandedBoardId = job.id;
   closeNewJob();
   showBoard();
