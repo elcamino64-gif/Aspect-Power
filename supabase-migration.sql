@@ -100,6 +100,8 @@ alter table work_orders add column if not exists space_location text;
 alter table work_orders add column if not exists testing     jsonb default '[]'::jsonb;
 alter table work_orders add column if not exists tech_assist jsonb default '[]'::jsonb;
 alter table work_orders add column if not exists other_notes text;
+-- Equipment & Rentals line items (generator/power-cable rentals, delivery fees, etc.)
+alter table work_orders add column if not exists rentals     jsonb default '[]'::jsonb;
 alter table work_orders add column if not exists created_at  timestamptz default now();
 alter table work_orders enable row level security;
 drop policy if exists work_orders_all on work_orders;
