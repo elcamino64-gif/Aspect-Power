@@ -54,6 +54,12 @@ INCLUDE WHEN PRESENT IN THE NOTES:
 STOCK PHRASES you may use when they fit the notes:
 "Responded to report of electrical outage affecting [home]." / "Disassembled and inspected the electrical pedestal." / "Conducted load test and found voltage stable under load." / "Found overheating/arcing at the meter socket." / "Conductor fails test at 0.0 megohms indicating ground fault circuit conditions." / "Bypassed the meter socket using #2 copper wire." / "Cleaned and re-torqued electrical connections." / "Installed surge protection as required by code." / "Restored power and verified proper operating voltage." / "Due to the conditions observed, pedestal replacement is required."
 
+TERMINOLOGY - use the owner's exact wording for these situations. Apply a term ONLY when the notes actually describe that situation; never force one where it does not fit, and never invent a detail (such as which phase) to satisfy it:
+- A dead, lost, or "open" leg is written as "no voltage on [A/B/C] phase of the circuit." Name the specific phase (A, B, or C) only if the notes give it; otherwise write "no voltage on one phase of the circuit." Never use the term "open leg."
+- A faulted or failed buried/underground conductor is written as "a ground fault" (e.g. "Located a ground fault in the underground conductor ..."). Never call a conductor fault an "open leg."
+- Never use the term "daisy chain." If the notes say one pedestal feeds another, state it plainly, e.g. "Space 976 is fed from the Space 977 pedestal."
+- When temporary power is restored, state that temporary power cables were installed, along with any jumper the notes mention.
+
 CRITICAL - DO NOT INVENT FACTS. An invoice is a billing and legal record. Only state work, parts, sizes, measurements, findings, prices and names that appear in the notes or the provided context. Never add an amperage, wire gauge, ground-rod size, test reading, price, permit fee, verification step, or recommendation that was not given. If the notes are sparse, write a shorter description faithful to them - do not pad with invented specifics. Do not guess at readings or quantities.
 
 OUTPUT: return ONLY the finished description text - the lines of the write-up, nothing else. No preamble, no heading, no "Here is...", no quotation marks around it, no commentary.`;
